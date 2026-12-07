@@ -31,6 +31,8 @@ app.use('/api-docs', docsRoutes);
 
 // Pages du jeu (salle d'attente, dessin), dans le dossier draw/
 app.use('/play', express.static('draw'));
+// Client WsMini (WebSocket), utilisé par draw/network.js
+app.use('/play/wsmini', express.static('node_modules/wsmini/src'));
 
 // Page d'accueil : redirige vers le menu du jeu (la documentation est sur /api-docs)
 app.get('/', (req, res) => {

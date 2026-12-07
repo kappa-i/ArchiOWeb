@@ -63,7 +63,7 @@ Endpoints utilisés : `GET /users/me`, `GET /users/:id/stats`, `PATCH /users/me`
 | Fichier              | Rôle                                                                                         |
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `board.js`           | Moteur de dessin : rejoue les messages sur un canvas. Ne connaît ni l'interface ni le réseau |
-| `network.js`         | Connexion WebSocket avec reconnexion automatique                                             |
+| `network.js`         | Connexion WebSocket (client WsMini) avec reconnexion automatique                             |
 | `app.js`             | Interface : outils, pointeur (souris, doigt, stylet), barre du haut, animations GSAP         |
 | `index.html`         | La page                                                                                      |
 | `style.css`          | Le style (responsive : ordinateur, tablette, téléphone en portrait et en paysage)            |
@@ -78,16 +78,19 @@ Endpoints utilisés : `GET /users/me`, `GET /users/:id/stats`, `PATCH /users/me`
 | `profile.css`        | Style propre au profil (le reste vient de `style.css` et `lobby.css`)                        |
 | `logo.svg`           | Le logo de Devin'Art (aussi l'icône de l'onglet)                                             |
 | `../lib/game.js`     | La partie côté serveur : tours, mot tiré, propositions, points, résultats                    |
-| `../lib/realtime.js` | Serveur temps réel : relaie les messages aux joueurs de la même room                         |
+| `../lib/realtime.js` | Serveur temps réel (WsMini) : relaie les messages aux joueurs de la même room                |
 | `../bin/start.js`    | L'API : branche le temps réel avec comptes (`attachRealtime(server, config.jwtSecret)`)      |
 | `../bin/draw.js`     | Petit serveur de test : sert cette page + le temps réel sans compte (`npm run draw`)         |
 
 ## Messages temps réel
 
-Connexion :
+Connexion (avec la librairie [WsMini](https://github.com/Chabloz/WsMini), voir `network.js`) :
 
-- dans l'API : `ws://<serveur>/ws?room=ABC123&token=<jeton JWT>`. La connexion est fermée (code `1008`) si le jeton est invalide, si la room n'existe pas ou si l'utilisateur ne joue pas dans la room (ou en a été exclu). Le pseudo affiché vient du compte.
-- serveur de test : `ws://<serveur>/ws?room=ABC123&name=Tanguy`.
+1. Le client se connecte à `ws://<serveur>/ws?room=ABC123` avec `new WSClientRoom(adresse)` puis `connect(jeton)`. WsMini n'envoie pas le jeton dans l'adresse, mais dans l'en-tête de connexion (sous-protocole WebSocket).
+   - dans l'API : le jeton est le jeton JWT. La connexion est refusée (`auth-failed`) si le jeton est invalide, si la room n'existe pas ou si l'utilisateur ne joue pas dans la room (ou en a été exclu). Le pseudo affiché vient du compte.
+   - serveur de test : pas de compte, le « jeton » est simplement le nom du joueur (ex. `Tanguy`).
+2. Le client rejoint la room avec `roomJoin('ABC123')` (seulement la room de l'adresse).
+3. Les messages ci-dessous passent ensuite par la room WsMini : le client les envoie avec `room.send(message)` et les reçoit avec `roomOnMessage`.
 
 Les points sont entre 0 et 1 (fraction de la largeur et de la hauteur) : le dessin est le même sur tous les écrans. Les tailles sont en pixels d'une feuille de 1600 × 1200.
 
@@ -114,10 +117,11 @@ Les opérations (`op.kind`) :
 
 ### Envoyés par le serveur
 
+La liste des joueurs connectés n'est plus un message à part : WsMini l'envoie lui-même à toute la room quand quelqu'un arrive ou part (`room.onClients`, chaque joueur = `{ name }`). `network.js` la transforme en message `presence` (`players` : les pseudos) pour la page.
+
 | Message         | Contenu                                                                                           | À qui                    | Quand                                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `history`       | `messages` : tous les messages du dessin                                                          | Le joueur qui arrive     | En arrivant dans la room, et au début de chaque tour                                                                                  |
-| `presence`      | `players` : pseudos des joueurs connectés                                                         | Toute la room            | Quelqu'un arrive ou part                                                                                                              |
 | `round-started` | `drawingId`, `drawer` (pseudo), `round`, `totalRounds`, `duration` (secondes), `hint` (`____-__`) | Toute la room            | Début d'un tour (aussi au joueur qui arrive pendant le tour)                                                                          |
 | `word-to-draw`  | `word`                                                                                            | Le dessinateur seulement | Début de son tour                                                                                                                     |
 | `guess`         | `player`, `text`                                                                                  | Toute la room            | Une proposition fausse (affichée dans le chat)                                                                                        |

@@ -1,6 +1,7 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+import { WSClientRoom } from 'wsmini';
 
 import { databaseUrl, jwtSecret } from '../config.js';
 import { stopAllGames } from '../lib/game.js';
@@ -135,4 +136,55 @@ export async function createResult(user, data) {
   });
 
   return result;
+}
+
+// Joueurs connectés en temps réel pendant un test (fermés par disconnectAllPlayers)
+const connectedClients = [];
+
+// Connecte un joueur au temps réel (WsMini) et lui fait rejoindre la room.
+// Renvoie { client, room, received, players } :
+// - received : tous les messages de la room reçus par ce joueur ;
+// - players : la dernière liste des joueurs connectés (leurs noms).
+// En cas de refus du serveur, la promesse est rejetée.
+export async function connectPlayer(url, roomCode, token) {
+  const client = new WSClientRoom(`${url}?room=${roomCode}`);
+  connectedClients.push(client);
+
+  const player = { client: client, room: null, received: [], players: [] };
+  client.roomOnMessage(roomCode, (message) => {
+    player.received.push(message);
+  });
+
+  await client.connect(token);
+  player.room = await client.roomJoin(roomCode);
+
+  player.room.onClients((clients) => {
+    const names = [];
+    for (const other of clients) {
+      names.push(other.name);
+    }
+    player.players = names;
+  });
+
+  return player;
+}
+
+// Déconnecte tous les joueurs connectés par connectPlayer
+export function disconnectAllPlayers() {
+  for (const client of connectedClients) {
+    client.close();
+  }
+  connectedClients.length = 0;
+}
+
+// Attend que le joueur ait reçu un message de ce type, et le renvoie
+export async function waitForMessage(player, type) {
+  return waitFor(() => {
+    for (const message of player.received) {
+      if (message.type === type) {
+        return message;
+      }
+    }
+    return null;
+  });
 }

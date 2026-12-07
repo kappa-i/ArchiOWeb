@@ -10,6 +10,7 @@ const port = 3001;
 
 const app = express();
 app.use(express.static('draw'));
+app.use('/wsmini', express.static('node_modules/wsmini/src'));
 
 const server = http.createServer(app);
 attachRealtime(server);

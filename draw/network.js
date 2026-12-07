@@ -1,61 +1,102 @@
-// Connexion temps réel au serveur (WebSocket), avec reconnexion automatique.
+import { WSClientRoom } from './wsmini/browser.js';
+
+// Connexion temps réel au serveur (WebSocket avec WsMini), avec reconnexion automatique.
 // Sans serveur, le dessin marche quand même, en solo.
+// url : ws://.../ws?room=ABC123&token=<jeton> (ou &name=<nom> sur le serveur de test npm run draw)
 // onRefused (facultatif) : appelé si le serveur refuse la connexion (room supprimée, plus joueur de la room…).
 export function connect(url, onMessage, onStatusChange, onRefused) {
-  let socket = null;
+  // WsMini n'envoie pas le jeton dans l'adresse mais à part : on le sort de l'adresse.
+  // Sur le serveur de test, il n'y a pas de compte : le « jeton » est juste le nom du joueur.
+  const address = new URL(url);
+  const roomCode = address.searchParams.get('room');
+  let token = address.searchParams.get('token');
+  if (!token) {
+    token = address.searchParams.get('name');
+  }
+  address.searchParams.delete('token');
+  address.searchParams.delete('name');
+
+  let client = null;
+  let room = null;
   let isClosed = false; // fermée exprès avec close() : on ne se reconnecte plus
 
-  function open() {
+  async function open() {
     if (isClosed) {
       return;
     }
 
-    socket = new WebSocket(url);
+    client = new WSClientRoom(address.toString());
 
-    socket.addEventListener('open', () => {
-      onStatusChange(true);
+    // Les messages de la room (dessin, déroulement de la partie…)
+    client.roomOnMessage(roomCode, onMessage);
+
+    // 1. Connexion, avec le jeton
+    try {
+      await client.connect(token);
+    } catch (error) {
+      if (error.message === 'WS auth failed') {
+        refused();
+      } else {
+        retryLater();
+      }
+      return;
+    }
+
+    // 2. On rejoint la room
+    try {
+      room = await client.roomJoin(roomCode);
+    } catch {
+      client.close();
+      refused();
+      return;
+    }
+
+    onStatusChange(true);
+
+    // La liste des joueurs connectés : WsMini l'envoie à chaque arrivée ou départ
+    room.onClients((clients) => {
+      const players = [];
+      for (const player of clients) {
+        players.push(player.name);
+      }
+      onMessage({ type: 'presence', players: players });
     });
 
-    socket.addEventListener('message', (event) => {
-      let message;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      onMessage(message);
-    });
-
-    socket.addEventListener('close', (event) => {
-      onStatusChange(false);
-
-      if (isClosed) {
-        return;
-      }
-
-      // Refusée par le serveur (code 1008) : inutile de réessayer
-      if (event.code === 1008) {
-        if (onRefused) {
-          onRefused();
-        }
-        return;
-      }
-
-      // Connexion perdue (ou serveur absent) : on réessaie dans 2 secondes
-      setTimeout(open, 2000);
+    // Connexion perdue : on réessaie
+    client.on('close', () => {
+      room = null;
+      retryLater();
     });
   }
 
+  // Connexion perdue (ou serveur absent) : on réessaie dans 2 secondes
+  function retryLater() {
+    onStatusChange(false);
+
+    if (!isClosed) {
+      setTimeout(open, 2000);
+    }
+  }
+
+  // Refusée par le serveur : inutile de réessayer
+  function refused() {
+    onStatusChange(false);
+
+    if (onRefused && !isClosed) {
+      onRefused();
+    }
+  }
+
   function send(message) {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
+    if (room) {
+      room.send(message);
     }
   }
 
   function close() {
     isClosed = true;
-    if (socket) {
-      socket.close();
+    if (client) {
+      client.close();
     }
   }
 
